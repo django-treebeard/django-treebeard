@@ -962,6 +962,7 @@ class TestSimpleNodeMethods(TestNonEmptyTree):
             with django_assert_max_num_queries(max_queries):
                 got = model.objects.get_descendant_count(parent)
             assert got == expected
+            assert type(got) is int
 
     def test_get_descendant_count_max_depth(self, model, django_assert_max_num_queries):
         data = [
@@ -4362,6 +4363,45 @@ class TestMP_TreeFindProblems(TestTreeBase):
         assert "03" in got(wrong_numchild)
         # "030102" reports numchild=10 which is wrong
         assert "030102" in got(wrong_numchild)
+
+
+@pytest.mark.django_db
+class TestNSDescendantCount(TestTreeBase):
+    """NS descendant queries should match the materialized path tree."""
+
+    def _two_children(self, model):
+        root = model.objects.add_root({"desc": "root"})
+        model.objects.add_child(root, {"desc": "c"})
+        model.objects.add_child(root, {"desc": "l"})
+        return model.objects.get(pk=root.pk)
+
+    def test_descendant_count_is_int(self, django_assert_max_num_queries):
+        for model in (models.MP_TestNode, models.NS_TestNode):
+            root = self._two_children(model)
+            max_queries = 0 if issubclass(model, NS_Node) else 1
+            with django_assert_max_num_queries(max_queries):
+                count = model.objects.get_descendant_count(root)
+            assert [node.desc for node in model.objects.get_descendants(root)] == ["c", "l"]
+            assert count == 2
+            assert type(count) is int
+            assert list(range(count)) == [0, 1]
+
+    def test_max_depth_zero_excludes_descendants(self, django_assert_max_num_queries):
+        for model in (models.MP_TestNode, models.NS_TestNode):
+            root = self._two_children(model)
+            with django_assert_max_num_queries(1):
+                descendants = model.objects.get_descendants(root, max_depth=0)
+            assert [node.desc for node in descendants] == []
+            with django_assert_max_num_queries(1):
+                count = model.objects.get_descendant_count(root, max_depth=0)
+            assert count == 0
+            assert type(count) is int
+            with django_assert_max_num_queries(1):
+                tree = model.objects.get_tree(parent=root, max_depth=0)
+            assert [node.desc for node in tree] == ["root"]
+            with django_assert_max_num_queries(1):
+                whole = model.objects.get_tree(max_depth=0)
+            assert [node.desc for node in whole] == []
 
 
 @pytest.mark.django_db
