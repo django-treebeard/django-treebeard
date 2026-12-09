@@ -964,6 +964,7 @@ class TestSimpleNodeMethods(TestNonEmptyTree):
             with django_assert_max_num_queries(max_queries):
                 got = model.objects.get_descendant_count(parent)
             assert got == expected
+            assert type(got) is int
 
     def test_get_descendant_count_max_depth(self, model, django_assert_max_num_queries):
         data = [

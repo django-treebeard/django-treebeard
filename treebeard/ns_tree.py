@@ -525,7 +525,7 @@ class NS_NodeManager(NodeManager):
         to the node.
         """
         if not max_depth:
-            return (node.rgt - node.lft - 1) / 2
+            return (node.rgt - node.lft - 1) // 2
 
         return self.get_descendants(node, max_depth=max_depth).count()
 
