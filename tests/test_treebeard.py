@@ -3484,6 +3484,26 @@ class TestTreeSorted(TestTreeBase):
         ]
         assert self.got(sorted_model) == expected
 
+    def test_get_prev_and_next_sibling_sorted(self, sorted_model):
+        root = sorted_model.objects.add_root({"val1": 2, "val2": 0, "desc": "root"})
+        sorted_model.objects.add_root({"val1": 1, "val2": 0, "desc": "first root"})
+        sorted_model.objects.add_child(root, {"val1": 3, "val2": 3, "desc": "abc"})
+        sorted_model.objects.add_child(root, {"val1": 1, "val2": 4, "desc": "bcd"})
+        sorted_model.objects.add_child(root, {"val1": 3, "val2": 3, "desc": "zxy"})
+        data = [
+            ("first root", None, "root"),
+            ("root", "first root", None),
+            ("bcd", None, "zxy"),
+            ("zxy", "bcd", "abc"),
+            ("abc", "zxy", None),
+        ]
+        for desc, expected_prev, expected_next in data:
+            node = sorted_model.objects.get(desc=desc)
+            prev_sibling = sorted_model.objects.get_prev_sibling(node)
+            next_sibling = sorted_model.objects.get_next_sibling(node)
+            assert (prev_sibling and prev_sibling.desc) == expected_prev
+            assert (next_sibling and next_sibling.desc) == expected_next
+
     def test_add_child_nonroot_sorted(self, sorted_model):
         def get_node(node_id):
             return sorted_model.objects.get(pk=node_id)
