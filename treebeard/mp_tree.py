@@ -734,7 +734,7 @@ class MP_NodeManager(NodeManager):
         # Because of fix_tree, this method assumes that the depth
         # and numchild properties in the nodes can be incorrect,
         # so no helper methods are used
-        qset = cls.objects.all().order_by("depth", "path")
+        qset = cls.objects.all().order_by("path")
         if parent:
             qset = qset.filter(path__startswith=parent.path)
         ret, lnk = [], {}

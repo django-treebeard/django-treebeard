@@ -4116,6 +4116,11 @@ class TestMP_Tree(TestTreeBase):
     Tests specific to MP_Tree behaviour.
     """
 
+    def test_dump_bulk_with_stale_depth(self, mp_model):
+        expected = mp_model.objects.dump_bulk()
+        mp_model.objects.filter(desc="2").update(depth=3)
+        assert mp_model.objects.dump_bulk() == expected
+
     def test_sorted_sibling_move_noop_path_not_changed(self, mpsorted_model):
         # Regression test for https://github.com/django-treebeard/django-treebeard/issues/389
         # A noop on a sorted-sibling should not increment the path of siblings
