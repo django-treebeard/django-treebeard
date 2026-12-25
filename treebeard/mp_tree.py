@@ -5,6 +5,7 @@ import warnings
 from functools import cache
 from typing import Any
 
+from asgiref.sync import sync_to_async
 from django.core import serializers
 from django.db import connections, models, router, transaction
 from django.db.models import F, Func, OuterRef, Q, Subquery, Value
@@ -244,6 +245,10 @@ class MP_NodeManager(NodeManager):
                             # node into its final position, so it's safe to add to children_to_fix
                             children_to_fix.append((item["path"], depth + 1))
 
+    async def afix_tree(self, *args, **kwargs):
+        """Async version of :meth:`fix_tree`."""
+        return await sync_to_async(self.fix_tree)(*args, **kwargs)
+
     def _rewrite_node_path(self, old_path, new_path):
         queryset = self.tree_model.objects.filter(path__startswith=old_path)
         update_count = queryset.update(path=Concat(Value(new_path), Substr("path", len(old_path) + 1)))
@@ -342,6 +347,10 @@ class MP_NodeManager(NodeManager):
                 continue
 
         return evil_chars, bad_steplen, orphans, wrong_depth, wrong_numchild
+
+    async def afind_problems(self, *args, **kwargs):
+        """Async version of :meth:`find_problems`."""
+        return await sync_to_async(self.find_problems)(*args, **kwargs)
 
     @transaction.atomic
     @check_create_args
