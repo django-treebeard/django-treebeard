@@ -1,5 +1,6 @@
 """Unit/Functional tests"""
 
+import inspect
 import json
 import os
 import random
@@ -9,6 +10,7 @@ from unittest import mock
 from unittest.mock import patch
 
 import pytest
+from asgiref.sync import async_to_sync
 from django.apps import apps
 from django.contrib.admin.options import ShowFacets
 from django.contrib.admin.sites import AdminSite
@@ -30,7 +32,7 @@ from django.utils.timezone import now
 from tests import models
 from treebeard import numconv
 from treebeard.admin import admin_factory
-from treebeard.al_tree import AL_Node
+from treebeard.al_tree import AL_Node, AL_NodeManager
 from treebeard.exceptions import (
     InvalidMoveToDescendant,
     InvalidPosition,
@@ -39,13 +41,14 @@ from treebeard.exceptions import (
     PathOverflow,
 )
 from treebeard.forms import movenodeform_factory
-from treebeard.ltree import LT_Node
+from treebeard.ltree import LT_Node, LT_NodeManager
 from treebeard.ltree import nodes_deleted as lt_nodes_deleted
 from treebeard.ltree import subtree_moved as lt_subtree_moved
 from treebeard.ltree import subtree_moved_right as lt_subtree_moved_right
-from treebeard.mp_tree import MP_Node, path_updated
+from treebeard.models import NodeManager
+from treebeard.mp_tree import MP_Node, MP_NodeManager, path_updated
 from treebeard.mp_tree import nodes_deleted as mp_nodes_deleted
-from treebeard.ns_tree import NS_Node, gap_altered, tree_ids_incremented
+from treebeard.ns_tree import NS_Node, NS_NodeManager, gap_altered, tree_ids_incremented
 from treebeard.ns_tree import nodes_deleted as ns_nodes_deleted
 from treebeard.ns_tree import subtree_moved as ns_subtree_moved
 from treebeard.templatetags.admin_tree import tree_context
@@ -5445,3 +5448,253 @@ class TestLT_EmptyPath(TestTreeBase):
         saved = lt_model.objects.get(pk=node.pk)
         assert saved.desc == "2"
         assert saved.path == path
+
+
+@pytest.mark.django_db
+class TestAsync(TestTreeBase):
+    """
+    Tests for the async versions of the node and manager methods.
+
+    The async code runs in an event loop, where Django raises `SynchronousOnlyOperation` for any
+    query that isn't made through an async method.
+    """
+
+    async def _evaluate(self, result):
+        # Depending on the tree type, methods returning several nodes return a queryset or a list
+        return [obj async for obj in result] if hasattr(result, "__aiter__") else result
+
+    @pytest.mark.parametrize(
+        "method", ["get_depth", "is_root", "is_leaf", "is_sibling_of", "is_child_of", "is_descendant_of"]
+    )
+    def test_node_methods(self, model, method):
+        args = [model.objects.get(desc="2")] if method.endswith("_of") else []
+        expected = {node.desc: getattr(node, method)(*args) for node in model.objects.all()}
+        assert len(set(expected.values())) > 1
+
+        async def get_results():
+            # Fetch the nodes again so that nothing is cached on them
+            return {node.desc: await getattr(node, f"a{method}")(*args) async for node in model.objects.all()}
+
+        assert async_to_sync(get_results)() == expected
+
+    @pytest.mark.parametrize(
+        "method",
+        [
+            "get_children",
+            "get_children_count",
+            "get_siblings",
+            "get_descendants",
+            "get_descendant_count",
+            "get_first_child",
+            "get_last_child",
+            "get_first_sibling",
+            "get_last_sibling",
+            "get_prev_sibling",
+            "get_next_sibling",
+            "get_root",
+            "get_parent",
+            "get_ancestors",
+            "get_tree",
+            "get_annotated_list",
+            "dump_bulk",
+        ],
+    )
+    def test_manager_methods_with_node(self, model, method):
+        def evaluate(result):
+            return list(result) if hasattr(result, "__iter__") else result
+
+        expected = {node.desc: evaluate(getattr(model.objects, method)(node)) for node in model.objects.all()}
+        assert any(expected.values())
+
+        async def get_results():
+            return {
+                node.desc: await self._evaluate(await getattr(model.objects, f"a{method}")(node))
+                async for node in model.objects.all()
+            }
+
+        assert async_to_sync(get_results)() == expected
+
+    def test_manager_methods_without_node(self, model):
+        async def get_results():
+            objects = model.objects
+            return {
+                "tree": [node.desc for node in await self._evaluate(await objects.aget_tree())],
+                "limited_tree": [node.desc for node in await self._evaluate(await objects.aget_tree(max_depth=1))],
+                "roots": [node.desc for node in await self._evaluate(await objects.aget_root_nodes())],
+                "first": (await objects.aget_first_root_node()).desc,
+                "last": (await objects.aget_last_root_node()).desc,
+                "annotated": [(node.desc, info["level"]) for node, info in await objects.aget_annotated_list()],
+                "annotated_qs": [
+                    (node.desc, info["level"])
+                    for node, info in await objects.aget_annotated_list_qs(await objects.aget_tree())
+                ],
+                "dump": await objects.adump_bulk(keep_ids=False),
+            }
+
+        levels = [(desc, depth - 1) for desc, depth, _ in UNCHANGED]
+        assert async_to_sync(get_results)() == {
+            "tree": [desc for desc, _, _ in UNCHANGED],
+            "limited_tree": ["1", "2", "3", "4"],
+            "roots": ["1", "2", "3", "4"],
+            "first": "1",
+            "last": "4",
+            "annotated": levels,
+            "annotated_qs": levels,
+            "dump": BASE_DATA,
+        }
+
+    def test_get_descendants_group_count(self, model):
+        parent = model.objects.get(desc="2")
+
+        async def get_counts(*args):
+            nodes = await self._evaluate(await model.objects.aget_descendants_group_count(*args))
+            return [(node.desc, node.descendants_count) for node in nodes]
+
+        assert async_to_sync(get_counts)() == [("1", 0), ("2", 5), ("3", 0), ("4", 1)]
+        assert async_to_sync(get_counts)(parent) == [("21", 0), ("22", 0), ("23", 1), ("24", 0)]
+
+    def test_add_nodes(self, model_without_data):
+        model = model_without_data
+
+        async def add_nodes():
+            root = await model.objects.aadd_root({"desc": "1"})
+            child = await model.objects.aadd_child(root, instance=model(desc="12"))
+            await model.objects.aadd_sibling(child, "left", {"desc": "11"})
+            await model.objects.aadd_sibling(root, "last-sibling", {"desc": "2"})
+            return root
+
+        root = async_to_sync(add_nodes)()
+        assert isinstance(root, model)
+        assert self.got(model) == [("1", 1, 2), ("11", 2, 0), ("12", 2, 0), ("2", 1, 0)]
+
+    def test_add_nodes_sorted(self, sorted_model):
+        async def add_nodes():
+            root = await sorted_model.objects.aadd_root({"val1": 2, "val2": 0, "desc": "b"})
+            await sorted_model.objects.aadd_root({"val1": 1, "val2": 0, "desc": "a"})
+            await sorted_model.objects.aadd_sibling(root, "sorted-sibling", {"val1": 3, "val2": 0, "desc": "c"})
+            await sorted_model.objects.aadd_child(root, {"val1": 2, "val2": 0, "desc": "bb"})
+            await sorted_model.objects.aadd_child(root, {"val1": 1, "val2": 0, "desc": "ba"})
+
+        async_to_sync(add_nodes)()
+        assert self.got(sorted_model) == [("a", 1, 0), ("b", 1, 2), ("ba", 2, 0), ("bb", 2, 0), ("c", 1, 0)]
+
+    def test_move(self, model):
+        async def move():
+            node = await model.objects.aget(desc="23")
+            await model.objects.amove(node, await model.objects.aget(desc="41"), "left")
+            # The tree fields of the moved node are updated in memory
+            return (await model.objects.aget_parent(node)).desc
+
+        assert async_to_sync(move)() == "4"
+        assert self.got(model) == [
+            ("1", 1, 0),
+            ("2", 1, 3),
+            ("21", 2, 0),
+            ("22", 2, 0),
+            ("24", 2, 0),
+            ("3", 1, 0),
+            ("4", 1, 2),
+            ("23", 2, 1),
+            ("231", 3, 0),
+            ("41", 2, 0),
+        ]
+
+    def test_errors_are_raised(self, model):
+        async def move_to_descendant():
+            node = await model.objects.aget(desc="2")
+            await model.objects.amove(node, await model.objects.aget(desc="231"), "first-child")
+
+        async def add_saved_instance():
+            await model.objects.aadd_root(instance=await model.objects.aget(desc="1"))
+
+        with pytest.raises(InvalidMoveToDescendant):
+            async_to_sync(move_to_descendant)()
+        with pytest.raises(NodeAlreadySaved):
+            async_to_sync(add_saved_instance)()
+        assert self.got(model) == UNCHANGED
+
+    def test_delete_node(self, model):
+        async def delete():
+            node = await model.objects.aget(desc="2")
+            return await node.adelete()
+
+        count, _ = async_to_sync(delete)()
+        assert count == 6
+        assert self.got(model) == [("1", 1, 0), ("3", 1, 0), ("4", 1, 1), ("41", 2, 0)]
+
+    def test_load_bulk(self, model_without_data):
+        model = model_without_data
+
+        async def load():
+            pks = await model.objects.aload_bulk(BASE_DATA)
+            parent = await model.objects.aget(desc="3")
+            await model.objects.aload_bulk([{"data": {"desc": "31"}}], parent=parent)
+            return pks
+
+        assert len(async_to_sync(load)()) == len(UNCHANGED)
+        expected = [("3", 1, 1) if desc == "3" else (desc, depth, count) for desc, depth, count in UNCHANGED]
+        expected.insert(expected.index(("3", 1, 1)) + 1, ("31", 2, 0))
+        assert self.got(model) == expected
+
+    @pytest.mark.skipif(
+        os.getenv("DATABASE_ENGINE", "") in ["mssql", "mysql"],
+        reason="MSSQL and MySQL do not support the required features",
+    )
+    def test_mp_load_bulk_with_bulk_create(self):
+        model = models.MP_TestNode
+        with patch.object(model.objects, "bulk_create", wraps=model.objects.bulk_create) as bulk_create:
+            async_to_sync(model.objects.aload_bulk)(BASE_DATA, bulk_create=True)
+        bulk_create.assert_called_once()
+        assert self.got(model) == UNCHANGED
+
+    def test_mp_find_problems_and_fix_tree(self):
+        model = models.MP_TestNode
+        model.objects.load_bulk(BASE_DATA)
+        model.objects.filter(desc="1").delete()  # Leaves a hole in the paths
+        model.objects.filter(desc="21").update(depth=7)
+        model.objects.filter(desc="4").update(numchild=5)
+
+        async def fix():
+            before = await model.objects.afind_problems()
+            await model.objects.afix_tree(fix_paths=True)
+            return before, await model.objects.afind_problems()
+
+        bad_depth = model.objects.get(desc="21").pk
+        bad_numchild = model.objects.get(desc="4").pk
+        before, after = async_to_sync(fix)()
+        assert before == ([], [], [], [bad_depth], [bad_numchild])
+        assert after == ([], [], [], [], [])
+        assert self.got(model) == UNCHANGED[1:]
+        assert model.objects.get_first_root_node().path == "001"
+
+    def test_ns_find_problems(self):
+        model = models.NS_TestNode
+        model.objects.load_bulk(BASE_DATA)
+        node = model.objects.get(desc="21")
+        assert async_to_sync(model.objects.afind_problems)() == ([], [], [], [])
+        model.objects.filter(pk=node.pk).update(depth=7)
+        assert async_to_sync(model.objects.afind_problems)() == ([], [], [], [node.pk])
+
+
+class TestAsyncAPI:
+    # Hooks used within the sync methods, which aren't part of the documented API
+    INTERNAL_METHODS = {
+        "get_queryset",
+        "get_sorted_pos_queryset",
+        "update_move_to_child_vars",
+        "update_parent_counts_after_move",
+    }
+
+    @pytest.mark.parametrize(
+        "manager_cls", [NodeManager, AL_NodeManager, LT_NodeManager, MP_NodeManager, NS_NodeManager]
+    )
+    def test_every_manager_method_has_an_async_version(self, manager_cls):
+        methods = {
+            name
+            for name, method in vars(manager_cls).items()
+            if inspect.isfunction(method) and not inspect.iscoroutinefunction(method) and not name.startswith("_")
+        }
+        methods -= self.INTERNAL_METHODS
+        assert methods
+        missing = {name for name in methods if not inspect.iscoroutinefunction(getattr(manager_cls, f"a{name}", None))}
+        assert missing == set()

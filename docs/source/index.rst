@@ -53,6 +53,7 @@ Additional features
 .. toctree::
 
    admin
+   async
    forms
 
 Development

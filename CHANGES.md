@@ -1,3 +1,11 @@
+Next release (in development)
+-----------------------------
+
+- Added async versions of the `Node` and manager methods, named with an `a` prefix (e.g.,
+  `await MyNode.objects.aadd_child(node, {...})`). See the documentation on async support.
+- Fixed `adelete()` raising a `TypeError` when called on a node.
+
+
 Release 7.0.3 (Oct 21, 2026)
 ----------------------------
 

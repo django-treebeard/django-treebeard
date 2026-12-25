@@ -4,6 +4,7 @@ import operator
 from functools import reduce
 from itertools import groupby
 
+from asgiref.sync import sync_to_async
 from django.core import serializers
 from django.db import models, transaction
 from django.db.models import Case, F, Q, When
@@ -504,6 +505,10 @@ class NS_NodeManager(NodeManager):
                     wrong_depth.append(node["pk"])
 
         return reversed_lft_rgt, overlapping_nodes, duplicate_tree_ids, wrong_depth
+
+    async def afind_problems(self, *args, **kwargs):
+        """Async version of :meth:`find_problems`."""
+        return await sync_to_async(self.find_problems)(*args, **kwargs)
 
     def get_children(self, node):
         """:returns: A queryset of all the node's children"""

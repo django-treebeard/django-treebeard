@@ -5,6 +5,7 @@ import warnings
 from contextlib import suppress
 from functools import reduce
 
+from asgiref.sync import sync_to_async
 from django.core import checks
 from django.db import models, transaction
 from django.db.models import Q
@@ -31,13 +32,25 @@ class Node(models.Model):
         """:returns: the depth (level) of the node"""
         raise NotImplementedError
 
+    async def aget_depth(self, *args, **kwargs):
+        """Async version of :meth:`get_depth`."""
+        return await sync_to_async(self.get_depth)(*args, **kwargs)
+
     def is_root(self):
         """:returns: True if the node is a root node (else, returns False)"""
         raise NotImplementedError
 
+    async def ais_root(self, *args, **kwargs):
+        """Async version of :meth:`is_root`."""
+        return await sync_to_async(self.is_root)(*args, **kwargs)
+
     def is_leaf(self):
         """:returns: True if the node is a leaf node (else, returns False)"""
         return not self.__class__.objects.get_children(self).exists()
+
+    async def ais_leaf(self, *args, **kwargs):
+        """Async version of :meth:`is_leaf`."""
+        return await sync_to_async(self.is_leaf)(*args, **kwargs)
 
     def is_sibling_of(self, node):
         """
@@ -45,17 +58,29 @@ class Node(models.Model):
         """
         return self.__class__.objects.get_siblings(self).filter(pk=node.pk).exists()
 
+    async def ais_sibling_of(self, *args, **kwargs):
+        """Async version of :meth:`is_sibling_of`."""
+        return await sync_to_async(self.is_sibling_of)(*args, **kwargs)
+
     def is_child_of(self, node):
         """
         :returns: ``True`` if the node is a child of the supplied node, otherwise ``False``
         """
         return self.__class__.objects.get_children(node).filter(pk=self.pk).exists()
 
+    async def ais_child_of(self, *args, **kwargs):
+        """Async version of :meth:`is_child_of`."""
+        return await sync_to_async(self.is_child_of)(*args, **kwargs)
+
     def is_descendant_of(self, node):  # pragma: no cover
         """
         :returns: ``True`` if the node is a descendant of the supplied node, otherwise ``False``
         """
         raise NotImplementedError
+
+    async def ais_descendant_of(self, *args, **kwargs):
+        """Async version of :meth:`is_descendant_of`."""
+        return await sync_to_async(self.is_descendant_of)(*args, **kwargs)
 
     @classmethod
     def add_root(cls, **kwargs):
@@ -103,6 +128,12 @@ class Node(models.Model):
 
     delete.alters_data = True
     delete.queryset_only = True
+
+    async def adelete(self, *args, **kwargs):
+        """Async version of :meth:`delete`."""
+        return await sync_to_async(self.delete)(*args, **kwargs)
+
+    adelete.alters_data = True
 
     def _clear_cached_attributes(self):
         for attr in self._cached_attributes:
@@ -216,6 +247,10 @@ class NodeManager(models.Manager):
         """
         raise NotImplementedError
 
+    async def aget_tree(self, *args, **kwargs):
+        """Async version of :meth:`get_tree`."""
+        return await sync_to_async(self.get_tree)(*args, **kwargs)
+
     def add_root(self, create_kwargs=None, *, instance=None):  # pragma: no cover
         """
         Adds a root node to the tree. The new root node will be the new
@@ -235,6 +270,10 @@ class NodeManager(models.Manager):
         """
         raise NotImplementedError
 
+    async def aadd_root(self, *args, **kwargs):
+        """Async version of :meth:`add_root`."""
+        return await sync_to_async(self.add_root)(*args, **kwargs)
+
     def add_child(self, target, create_kwargs=None, *, instance=None):  # pragma: no cover
         """
         Adds a child to the node. The new node will be the new rightmost
@@ -253,6 +292,10 @@ class NodeManager(models.Manager):
             in the database
         """
         raise NotImplementedError
+
+    async def aadd_child(self, *args, **kwargs):
+        """Async version of :meth:`add_child`."""
+        return await sync_to_async(self.add_child)(*args, **kwargs)
 
     def add_sibling(self, target, pos=None, create_kwargs=None, *, instance=None):  # pragma: no cover
         """
@@ -288,6 +331,10 @@ class NodeManager(models.Manager):
             in the database
         """
         raise NotImplementedError
+
+    async def aadd_sibling(self, *args, **kwargs):
+        """Async version of :meth:`add_sibling`."""
+        return await sync_to_async(self.add_sibling)(*args, **kwargs)
 
     def move(self, node, target, pos=None):  # pragma: no cover
         """
@@ -344,9 +391,17 @@ class NodeManager(models.Manager):
         """
         raise NotImplementedError
 
+    async def amove(self, *args, **kwargs):
+        """Async version of :meth:`move`."""
+        return await sync_to_async(self.move)(*args, **kwargs)
+
     def get_root_nodes(self):  # pragma: no cover
         """:returns: A queryset containing the root nodes in the tree."""
         raise NotImplementedError
+
+    async def aget_root_nodes(self, *args, **kwargs):
+        """Async version of :meth:`get_root_nodes`."""
+        return await sync_to_async(self.get_root_nodes)(*args, **kwargs)
 
     def get_first_root_node(self):
         """
@@ -356,6 +411,10 @@ class NodeManager(models.Manager):
         """
         return self.get_root_nodes().first()
 
+    async def aget_first_root_node(self, *args, **kwargs):
+        """Async version of :meth:`get_first_root_node`."""
+        return await sync_to_async(self.get_first_root_node)(*args, **kwargs)
+
     def get_last_root_node(self):
         """
         :returns:
@@ -363,6 +422,10 @@ class NodeManager(models.Manager):
             The last root node in the tree or ``None`` if it is empty.
         """
         return self.get_root_nodes().last()
+
+    async def aget_last_root_node(self, *args, **kwargs):
+        """Async version of :meth:`get_last_root_node`."""
+        return await sync_to_async(self.get_last_root_node)(*args, **kwargs)
 
     def get_descendants_group_count(self, parent=None):
         """
@@ -387,6 +450,10 @@ class NodeManager(models.Manager):
         for node in nodes:
             node.descendants_count = self.get_descendant_count(node)
         return nodes
+
+    async def aget_descendants_group_count(self, *args, **kwargs):
+        """Async version of :meth:`get_descendants_group_count`."""
+        return await sync_to_async(self.get_descendants_group_count)(*args, **kwargs)
 
     def get_annotated_list_qs(self, qs):
         """
@@ -418,6 +485,10 @@ class NodeManager(models.Manager):
             info["close"] = list(range(0, prev_depth - start_depth + 1))
         return result
 
+    async def aget_annotated_list_qs(self, *args, **kwargs):
+        """Async version of :meth:`get_annotated_list_qs`."""
+        return await sync_to_async(self.get_annotated_list_qs)(*args, **kwargs)
+
     def get_annotated_list(self, parent=None, max_depth=None):
         """
         Gets an annotated list from a tree branch.
@@ -436,6 +507,10 @@ class NodeManager(models.Manager):
         if max_depth:
             qs = qs.filter(depth__lte=max_depth)
         return self.get_annotated_list_qs(qs)
+
+    async def aget_annotated_list(self, *args, **kwargs):
+        """Async version of :meth:`get_annotated_list`."""
+        return await sync_to_async(self.get_annotated_list)(*args, **kwargs)
 
     @transaction.atomic
     def load_bulk(self, bulk_data, parent=None, keep_ids=False):
@@ -488,6 +563,10 @@ class NodeManager(models.Manager):
             stack.extend([(node_obj, child) for child in deserialized_obj.children[::-1]])
         return added
 
+    async def aload_bulk(self, *args, **kwargs):
+        """Async version of :meth:`load_bulk`."""
+        return await sync_to_async(self.load_bulk)(*args, **kwargs)
+
     def dump_bulk(self, parent=None, keep_ids=True):  # pragma: no cover
         """
         Dumps a tree branch to a python data structure.
@@ -507,13 +586,25 @@ class NodeManager(models.Manager):
         """
         raise NotImplementedError
 
+    async def adump_bulk(self, *args, **kwargs):
+        """Async version of :meth:`dump_bulk`."""
+        return await sync_to_async(self.dump_bulk)(*args, **kwargs)
+
     def get_children(self, node):  # pragma: no cover
         """:returns: A queryset of all the node's children"""
         raise NotImplementedError
 
+    async def aget_children(self, *args, **kwargs):
+        """Async version of :meth:`get_children`."""
+        return await sync_to_async(self.get_children)(*args, **kwargs)
+
     def get_children_count(self, node):
         """:returns: The number of the node's children"""
         return self.get_children(node).count()
+
+    async def aget_children_count(self, *args, **kwargs):
+        """Async version of :meth:`get_children_count`."""
+        return await sync_to_async(self.get_children_count)(*args, **kwargs)
 
     def get_siblings(self, node):  # pragma: no cover
         """
@@ -523,6 +614,10 @@ class NodeManager(models.Manager):
             itself.
         """
         raise NotImplementedError
+
+    async def aget_siblings(self, *args, **kwargs):
+        """Async version of :meth:`get_siblings`."""
+        return await sync_to_async(self.get_siblings)(*args, **kwargs)
 
     def get_descendants(self, node, include_self=False, max_depth: int | None = None):
         """
@@ -536,6 +631,10 @@ class NodeManager(models.Manager):
         """
         raise NotImplementedError
 
+    async def aget_descendants(self, *args, **kwargs):
+        """Async version of :meth:`get_descendants`."""
+        return await sync_to_async(self.get_descendants)(*args, **kwargs)
+
     def get_descendant_count(self, node, max_depth: int | None = None):
         """:returns: the number of descendants of a node
 
@@ -543,6 +642,10 @@ class NodeManager(models.Manager):
         to the node.
         """
         return self.get_descendants(node, max_depth=max_depth).count()
+
+    async def aget_descendant_count(self, *args, **kwargs):
+        """Async version of :meth:`get_descendant_count`."""
+        return await sync_to_async(self.get_descendant_count)(*args, **kwargs)
 
     def get_first_child(self, node):
         """
@@ -552,6 +655,10 @@ class NodeManager(models.Manager):
         """
         return self.get_children(node).first()
 
+    async def aget_first_child(self, *args, **kwargs):
+        """Async version of :meth:`get_first_child`."""
+        return await sync_to_async(self.get_first_child)(*args, **kwargs)
+
     def get_last_child(self, node):
         """
         :returns:
@@ -559,6 +666,10 @@ class NodeManager(models.Manager):
             The node's rightmost child, or None if it has no children.
         """
         return self.get_children(node).last()
+
+    async def aget_last_child(self, *args, **kwargs):
+        """Async version of :meth:`get_last_child`."""
+        return await sync_to_async(self.get_last_child)(*args, **kwargs)
 
     def get_first_sibling(self, node):
         """
@@ -569,6 +680,10 @@ class NodeManager(models.Manager):
         """
         return self.get_siblings(node).first()
 
+    async def aget_first_sibling(self, *args, **kwargs):
+        """Async version of :meth:`get_first_sibling`."""
+        return await sync_to_async(self.get_first_sibling)(*args, **kwargs)
+
     def get_last_sibling(self, node):
         """
         :returns:
@@ -577,6 +692,10 @@ class NodeManager(models.Manager):
             it was the rightmost sibling.
         """
         return self.get_siblings(node).last()
+
+    async def aget_last_sibling(self, *args, **kwargs):
+        """Async version of :meth:`get_last_sibling`."""
+        return await sync_to_async(self.get_last_sibling)(*args, **kwargs)
 
     def get_prev_sibling(self, node):
         """
@@ -590,6 +709,10 @@ class NodeManager(models.Manager):
         if idx > 0:
             return self.get_siblings(node).get(pk=ids[idx - 1])
 
+    async def aget_prev_sibling(self, *args, **kwargs):
+        """Async version of :meth:`get_prev_sibling`."""
+        return await sync_to_async(self.get_prev_sibling)(*args, **kwargs)
+
     def get_next_sibling(self, node):
         """
         :returns:
@@ -602,9 +725,17 @@ class NodeManager(models.Manager):
         if idx < len(ids) - 1:
             return self.get_siblings(node).get(pk=ids[idx + 1])
 
+    async def aget_next_sibling(self, *args, **kwargs):
+        """Async version of :meth:`get_next_sibling`."""
+        return await sync_to_async(self.get_next_sibling)(*args, **kwargs)
+
     def get_root(self, node):  # pragma: no cover
         """:returns: the root node for supplied node object."""
         raise NotImplementedError
+
+    async def aget_root(self, *args, **kwargs):
+        """Async version of :meth:`get_root`."""
+        return await sync_to_async(self.get_root)(*args, **kwargs)
 
     def get_parent(self, node, update=False):  # pragma: no cover
         """
@@ -615,6 +746,10 @@ class NodeManager(models.Manager):
         """
         raise NotImplementedError
 
+    async def aget_parent(self, *args, **kwargs):
+        """Async version of :meth:`get_parent`."""
+        return await sync_to_async(self.get_parent)(*args, **kwargs)
+
     def get_ancestors(self, node):  # pragma: no cover
         """
         :returns:
@@ -624,6 +759,10 @@ class NodeManager(models.Manager):
             (some subclasses may return a list)
         """
         raise NotImplementedError
+
+    async def aget_ancestors(self, *args, **kwargs):
+        """Async version of :meth:`get_ancestors`."""
+        return await sync_to_async(self.get_ancestors)(*args, **kwargs)
 
     def _refresh_tree_fields(self, *nodes):
         """
