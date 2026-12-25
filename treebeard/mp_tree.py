@@ -78,18 +78,14 @@ class MP_NodeQuerySet(models.query.QuerySet):
 
         # Save the updated numchild of all parents
         for path, num_lost in parents.items():
-            model.objects.using(self.db).filter(path=path).update(
-                numchild=Greatest(F("numchild") - num_lost, 0)
-            )
+            model.objects.using(self.db).filter(path=path).update(numchild=Greatest(F("numchild") - num_lost, 0))
 
         # Django will handle this as a SELECT and then a DELETE of
         # ids, and will deal with removing related objects
         query = Q(pk__in=pks_to_remove)
         for path in paths_to_remove:
             query |= Q(path__startswith=path)
-        count, deletion_map = super(
-            MP_NodeQuerySet, model.objects.using(self.db).filter(query)
-        ).delete(*args, **kwargs)
+        count, deletion_map = super(MP_NodeQuerySet, model.objects.using(self.db).filter(query)).delete(*args, **kwargs)
         if count > 0:
             nodes_deleted.send(
                 sender=model, pks_to_remove=pks_to_remove, paths_to_remove=paths_to_remove, using=self.db
@@ -893,9 +889,11 @@ class MP_NodeManager(NodeManager):
             return self._tree_objects().none()
 
         # Using the path interval generates a more efficient database query than just specifying a path prefix
-        return self._tree_objects().filter(
-            depth=node.depth + 1, path__range=node._get_children_path_interval(node.path)
-        ).order_by("path")
+        return (
+            self._tree_objects()
+            .filter(depth=node.depth + 1, path__range=node._get_children_path_interval(node.path))
+            .order_by("path")
+        )
 
     def get_children_count(self, node):
         """

@@ -1,9 +1,13 @@
 import pytest
+from django.conf import settings
 
 from tests.models import MP_TestNode
 
+HAS_OTHER_DB = "other" in settings.DATABASES
 
-@pytest.mark.django_db(databases=["default", "other"])
+
+@pytest.mark.skipif(not HAS_OTHER_DB, reason="Requires 'other' database configured")
+@pytest.mark.django_db(databases=["default", "other"] if HAS_OTHER_DB else ["default"])
 def test_mp_manager_respects_using_db():
     manager = MP_TestNode.objects.db_manager("other")
 
