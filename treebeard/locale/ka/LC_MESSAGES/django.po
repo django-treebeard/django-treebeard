@@ -1,0 +1,83 @@
+# Georgian translation for django-treebeard.
+# This file is distributed under the same license as django-treebeard.
+# LevXddd, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: django-treebeard\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-26 19:33+0400\n"
+"PO-Revision-Date: 2026-12-26 19:33+0400\n"
+"Last-Translator: LevXddd\n"
+"Language-Team: Georgian\n"
+"Language: ka\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n!=1);\n"
+
+#: admin.py:183
+msgid "Invalid form data provided"
+msgstr "მონაცემების არასწორი ფორმა მოცემულია"
+
+#: admin.py:192
+msgid "You do not have permission to change this object."
+msgstr "არ გაქვთ უფლება ობიექტის შესაცვლელად."
+
+#: admin.py:216
+#, python-format
+msgid "Moved node \"%(node)s\" as child of \"%(other)s\""
+msgstr "კვანძი \"%(node)s\" გადატანილია, როგორც \"%(other)s\"-ის შვილობილი"
+
+#: admin.py:218
+#, python-format
+msgid "Moved node \"%(node)s\" as sibling of \"%(other)s\""
+msgstr "კვანძი \"%(node)s\" გადატანილია, როგორც \"%(other)s\"-ის იმავე დონის კვანძი"
+
+#: al_tree.py:125 ltree/__init__.py:282 mp_tree.py:578 ns_tree.py:287
+msgid "Can't move node to itself."
+msgstr "კვანძის საკუთარ თავში გადატანა შეუძლებელია."
+
+#: al_tree.py:142 ltree/__init__.py:285 mp_tree.py:520 ns_tree.py:300
+msgid "Can't move node to a descendant."
+msgstr "კვანძის მისსავე შთამომავალ კვანძში გადატანა შეუძლებელია."
+
+#: forms.py:60
+msgid "Child of"
+msgstr "როგორც შვილობილი"
+
+#: forms.py:61
+msgid "Sibling of"
+msgstr "იმავე დონის კვანძი"
+
+#: forms.py:65
+msgid "First child of"
+msgstr "პირველი შვილობილი"
+
+#: forms.py:66
+msgid "Before"
+msgstr "წინ"
+
+#: forms.py:67
+msgid "After"
+msgstr "შემდეგ"
+
+#: forms.py:70
+msgid "Position"
+msgstr "მდებარეობა"
+
+#: forms.py:73
+msgid "Relative to"
+msgstr "მიმართ"
+
+#: forms.py:74
+msgid "-- root --"
+msgstr "-- ფესვი --"
+
+#: mp_tree.py:424
+msgid ""
+"The new node is too deep in the tree, try increasing the path.max_length "
+"property and UPDATE your database"
+msgstr ""
+"ახალი კვანძი ზედმეტად ღრმადაა ხეში. სცადეთ path.max_length "
+"თვისების გაზრდა და განაახლეთ (UPDATE) თქვენი მონაცემთა ბაზა"
