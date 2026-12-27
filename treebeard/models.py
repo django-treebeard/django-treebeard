@@ -214,7 +214,7 @@ class NodeManager(models.Manager):
             return self
 
         if not hasattr(self, "_tree_manager"):
-            self._tree_manager = self.tree_model.objects.db_manager(using=self.db)
+            self._tree_manager = self.tree_model.objects.db_manager(using=self._db)
 
         return self._tree_manager
 
