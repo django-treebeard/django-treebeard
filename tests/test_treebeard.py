@@ -5553,3 +5553,44 @@ class TestMultiDb(TestTreeBase):
         sibling = other.add_sibling(child, "first-sibling", {"desc": "sibling"})
         other.move(sibling, parent, "last-sibling")
         assert self.got(other.model, other) == [("root", 1, 1), ("child", 2, 0), ("sibling", 1, 0)]
+
+
+@pytest.mark.django_db
+class TestMP_EmptyPath(TestTreeBase):
+    # As with LT_Node, a node saved with an empty path is an ancestor of
+    # every other node, so it must be rejected on save()/bulk_create().
+
+    def test_create_with_an_empty_path_is_rejected(self, mp_model):
+        with pytest.raises(ValueError, match="path must not be empty"), transaction.atomic():
+            mp_model.objects.create(desc="bad", path="", depth=1)
+        assert not mp_model.objects.filter(desc="bad").exists()
+
+    def test_bulk_create_with_an_empty_path_is_rejected(self, mp_model):
+        with pytest.raises(ValueError, match="path must not be empty"), transaction.atomic():
+            mp_model.objects.bulk_create([mp_model(desc="bad", path="", depth=1)])
+        assert not mp_model.objects.filter(desc="bad").exists()
+
+    def test_emptying_the_path_of_a_saved_node_is_rejected(self, mp_model):
+        node = mp_model.objects.get(desc="1")
+        path = node.path
+        node.path = ""
+        with pytest.raises(ValueError, match="path must not be empty"), transaction.atomic():
+            node.save()
+        assert mp_model.objects.get(pk=node.pk).path == path
+
+    def test_save_with_a_deferred_path_is_allowed(self, mp_model):
+        pk = mp_model.objects.get(desc="1").pk
+        node = mp_model.objects.only("desc").get(pk=pk)
+        node.desc = "renamed"
+        node.save()
+        assert mp_model.objects.get(pk=pk).desc == "renamed"
+
+    def test_save_that_does_not_update_the_path_is_allowed(self, mp_model):
+        node = mp_model.objects.get(desc="1")
+        path = node.path
+        node.path = ""
+        node.desc = "renamed"
+        node.save(update_fields=["desc"])
+        saved = mp_model.objects.get(pk=node.pk)
+        assert saved.desc == "renamed"
+        assert saved.path == path
