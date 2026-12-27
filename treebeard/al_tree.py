@@ -55,7 +55,7 @@ class AL_NodeManager(NodeManager):
 
         # Annotate nodes with `node_has_children`, so that we can avoid unnecessary
         # queries to fetch children on leaf nodes
-        qs = qs.annotate(node_has_children=Exists(self.tree_model.objects.filter(parent=OuterRef("pk"))))
+        qs = qs.annotate(node_has_children=Exists(self.tree_manager.filter(parent=OuterRef("pk"))))
         for node in qs:
             node._cached_depth = depth
             results.append(node)
@@ -68,7 +68,7 @@ class AL_NodeManager(NodeManager):
         newobj = instance or self.model(**create_kwargs)
         newobj._cached_depth = 1
         if not self.model.node_order_by:
-            max = self.tree_model.objects.filter(parent=None).aggregate(max=Max("sib_order"))["max"] or 0
+            max = self.tree_manager.filter(parent=None).aggregate(max=Max("sib_order"))["max"] or 0
             newobj.sib_order = max + 1
         newobj.save(using=self._db)
         return newobj
@@ -84,9 +84,7 @@ class AL_NodeManager(NodeManager):
         except AttributeError:
             pass
         if not self.model.node_order_by:
-            max = (
-                self.model.objects.tree_model.objects.filter(parent=target).aggregate(max=Max("sib_order"))["max"] or 0
-            )
+            max = self.tree_manager.filter(parent=target).aggregate(max=Max("sib_order"))["max"] or 0
             newobj.sib_order = max + 1
         newobj.parent = target
         newobj.save(using=self._db)
@@ -159,7 +157,7 @@ class AL_NodeManager(NodeManager):
 
     def get_root_nodes(self):
         """:returns: A queryset containing the root nodes in the tree."""
-        return self.tree_model.objects.filter(parent=None)
+        return self.tree_manager.filter(parent=None)
 
     def dump_bulk(self, parent=None, keep_ids=True):
         """Dumps a tree branch to a python data structure."""
@@ -198,7 +196,7 @@ class AL_NodeManager(NodeManager):
 
     def get_children(self, node):
         """:returns: A queryset of all the node's children"""
-        return self.tree_model.objects.filter(parent=node)
+        return self.tree_manager.filter(parent=node)
 
     def get_siblings(self, node):
         """
@@ -206,7 +204,7 @@ class AL_NodeManager(NodeManager):
             itself.
         """
         if node.parent_id:
-            return self.tree_model.objects.filter(parent_id=node.parent_id)
+            return self.tree_manager.filter(parent_id=node.parent_id)
         return self.get_root_nodes()
 
     def get_descendants(self, node, include_self=False, max_depth: int | None = None):
@@ -217,7 +215,7 @@ class AL_NodeManager(NodeManager):
             If max_depth is set then the tree is limited to the specified depth relative
             to the node.
         """
-        tree = self.tree_model.objects.get_tree(node, max_depth=max_depth)
+        tree = self.tree_manager.get_tree(node, max_depth=max_depth)
         return tree if include_self else tree[1:]
 
     def get_descendant_count(self, node, max_depth: int | None = None):
@@ -284,7 +282,7 @@ class AL_NodeManager(NodeManager):
         sib_order = {"left": target_node.sib_order, "right": target_node.sib_order + 1, "first-sibling": 1}[pos]
         min = siblings.aggregate(min=Min("sib_order"))["min"] or 0
         if min:
-            self.tree_model.objects.filter(sib_order__gte=min, parent_id=target_node.parent_id).update(
+            self.tree_manager.filter(sib_order__gte=min, parent_id=target_node.parent_id).update(
                 sib_order=models.F("sib_order") + 1
             )
         return sib_order

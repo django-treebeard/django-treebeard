@@ -48,7 +48,11 @@ def get_db_conf():
         }
 
 
-DATABASES = {"default": get_db_conf()}
+DATABASES = {
+    "default": get_db_conf(),
+    # The secondary database is always sqlite, except for when using postgres
+    "other": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"},
+}
 SECRET_KEY = "7r33b34rd"
 
 INSTALLED_APPS = [

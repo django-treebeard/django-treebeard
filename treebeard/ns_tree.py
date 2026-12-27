@@ -36,7 +36,7 @@ class NS_NodeQuerySet(models.query.QuerySet):
         :returns: tuple of the number of objects deleted and a dictionary
                   with the number of deletions per object type
         """
-        model = self.model.objects.tree_model
+        manager = self.model.objects.tree_manager
 
         last_node = None
         toremove = []
@@ -60,8 +60,8 @@ class NS_NodeQuerySet(models.query.QuerySet):
 
         # call the default django delete method with the full set of nodes and descendants to delete,
         # and let it handle the removal of the user's foreign keys
-        result = super(NS_NodeQuerySet, model.objects.filter(reduce(operator.or_, toremove))).delete(*args, **kwargs)
-        nodes_deleted.send(sender=model, removed_ranges=ranges, using=self.db)
+        result = super(NS_NodeQuerySet, manager.filter(reduce(operator.or_, toremove))).delete(*args, **kwargs)
+        nodes_deleted.send(sender=self.model.objects.tree_model, removed_ranges=ranges, using=self.db)
 
         # Now closing the gap (Celko's trees book, page 62)
         # We do this for every gap that was left in the tree when the nodes
@@ -70,7 +70,7 @@ class NS_NodeQuerySet(models.query.QuerySet):
         # cheaper precalculating the gapsize per intervals, or just do a
         # complete reordering of the tree (uses COUNT)...
         for tree_id, drop_lft, drop_rgt in sorted(ranges, reverse=True):
-            model.objects._close_gap(drop_lft, drop_rgt, tree_id)
+            manager._close_gap(drop_lft, drop_rgt, tree_id)
         return result
 
     delete.alters_data = True
@@ -94,10 +94,8 @@ class NS_NodeManager(NodeManager):
             If max_depth is set then the tree is limited to the specified depth, relative
             to the parent (or the root if no parent is specified).
         """
-        cls = self.tree_model
-
         if parent and parent.is_leaf():
-            return cls.objects.filter(pk=parent.pk)
+            return self.tree_manager.filter(pk=parent.pk)
 
         filters = {}
 
@@ -108,7 +106,7 @@ class NS_NodeManager(NodeManager):
         if max_depth:
             filters["depth__lte"] = max_depth + (parent.depth if parent else 0)
 
-        return cls.objects.filter(**filters)
+        return self.tree_manager.filter(**filters)
 
     @transaction.atomic
     @check_create_args
@@ -146,7 +144,7 @@ class NS_NodeManager(NodeManager):
         # Fetch the parent afresh from the database and lock the row
         # This guards against race conditions and state drift when adding multiple children,
         # and also ensures that we're working with the base tree model in the case of inherited models
-        node = target.__class__.objects.filter(pk=target.pk).select_for_update().get()
+        node = self.tree_manager.filter(pk=target.pk).select_for_update().get()
         if not node.is_leaf():
             # there are child nodes, delegate insertion to add_sibling
             if node.node_order_by:
@@ -277,7 +275,6 @@ class NS_NodeManager(NodeManager):
         """
 
         pos = self._prepare_pos_var_for_move(pos)
-        cls = self.tree_model
         original_target = target
 
         parent = None
@@ -369,7 +366,7 @@ class NS_NodeManager(NodeManager):
 
         # move the tree to the hole
         jump = newpos - node.lft
-        queryset = cls.objects.filter(tree_id=node.tree_id, lft__range=(node.lft, node.rgt))
+        queryset = self.tree_manager.filter(tree_id=node.tree_id, lft__range=(node.lft, node.rgt))
         update_count = queryset.update(
             tree_id=target_tree,
             lft=F("lft") + jump,
@@ -378,7 +375,7 @@ class NS_NodeManager(NodeManager):
         )
         if update_count > 0:
             subtree_moved.send(
-                sender=cls,
+                sender=self.tree_model,
                 tree_id=node.tree_id,
                 lft=node.lft,
                 rgt=node.rgt,
@@ -394,7 +391,7 @@ class NS_NodeManager(NodeManager):
 
     def get_root_nodes(self):
         """:returns: A queryset containing the root nodes in the tree."""
-        return self.tree_model.objects.filter(lft=1)
+        return self.tree_manager.filter(lft=1)
 
     def dump_bulk(self, parent=None, keep_ids=True):
         """Dumps a tree branch to a python data structure."""
@@ -533,7 +530,7 @@ class NS_NodeManager(NodeManager):
         """:returns: the root node for the supplied node object."""
         if node.lft == 1:
             return node
-        return self.tree_model.objects.get(tree_id=node.tree_id, lft=1)
+        return self.tree_manager.get(tree_id=node.tree_id, lft=1)
 
     def get_parent(self, node, update=False):
         """
@@ -559,8 +556,8 @@ class NS_NodeManager(NodeManager):
             starting by the root node and descending to the parent.
         """
         if node.is_root():
-            return self.tree_model.objects.none()
-        return self.tree_model.objects.filter(tree_id=node.tree_id, lft__lt=node.lft, rgt__gt=node.rgt)
+            return self.tree_manager.none()
+        return self.tree_manager.filter(tree_id=node.tree_id, lft__lt=node.lft, rgt__gt=node.rgt)
 
     def get_descendants(self, node, include_self=False, max_depth: int | None = None):
         """
@@ -570,7 +567,7 @@ class NS_NodeManager(NodeManager):
             If max_depth is set then the tree is limited to the specified depth relative
             to the node.
         """
-        manager = self.tree_model.objects
+        manager = self.tree_manager
         if include_self:
             return manager.get_tree(node, max_depth=max_depth)
         if node.is_leaf():
@@ -583,7 +580,7 @@ class NS_NodeManager(NodeManager):
         start_index within the given tree by the given offset.
         """
         output_field = models.PositiveIntegerField()
-        queryset = self.tree_model.objects.filter(rgt__gte=start_index, tree_id=tree_id)
+        queryset = self.tree_manager.filter(rgt__gte=start_index, tree_id=tree_id)
         update_count = queryset.update(
             lft=Case(When(lft__gte=start_index, then=F("lft") + offset), default=F("lft"), output_field=output_field),
             rgt=F("rgt") + offset,
@@ -594,7 +591,7 @@ class NS_NodeManager(NodeManager):
             )
 
     def _move_tree_right(self, tree_id):
-        queryset = self.tree_model.objects.filter(tree_id__gte=tree_id)
+        queryset = self.tree_manager.filter(tree_id__gte=tree_id)
         update_count = queryset.update(tree_id=F("tree_id") + 1)
         if update_count > 0:
             tree_ids_incremented.send(sender=self.tree_model, min_tree_id=tree_id, using=queryset.db)
