@@ -132,12 +132,13 @@ class LT_NodeQuerySet(models.query.QuerySet):
                 paths_to_remove.add(str(node.path))
 
         model = self.model.objects.tree_model
+        manager = self.model.objects.tree_manager
 
         if not paths_to_remove:
-            return super(LT_NodeQuerySet, model.objects.none()).delete(*args, **kwargs)
+            return super(LT_NodeQuerySet, manager.none()).delete(*args, **kwargs)
 
         query = functools.reduce(operator.or_, [Q(path__descendants=path) for path in paths_to_remove])
-        result = super(LT_NodeQuerySet, model.objects.filter(query)).delete(*args, **kwargs)
+        result = super(LT_NodeQuerySet, manager.filter(query)).delete(*args, **kwargs)
         nodes_deleted.send(sender=model, paths_to_remove=paths_to_remove, using=self.db)
         return result
 
@@ -162,8 +163,6 @@ class LT_NodeManager(NodeManager):
             If max_depth is set then the tree is limited to the specified depth, relative
             to the parent (or the root if no parent is specified).
         """
-        cls = self.tree_model
-
         filters = {}
         if parent:
             filters["path__descendants"] = parent.path
@@ -171,7 +170,7 @@ class LT_NodeManager(NodeManager):
         if max_depth:
             filters["path__depth__lte"] = max_depth + (parent.get_depth() if parent else 0)
 
-        return cls.objects.filter(**filters)
+        return self.tree_manager.filter(**filters)
 
     @transaction.atomic
     @check_create_args
@@ -209,9 +208,7 @@ class LT_NodeManager(NodeManager):
         ```
         """
         # Lock parent row, and use its current path in case the target object is out of date
-        target.path = (
-            self.tree_model.objects.filter(pk=target.pk).select_for_update().values_list("path", flat=True).get()
-        )
+        target.path = self.tree_manager.filter(pk=target.pk).select_for_update().values_list("path", flat=True).get()
 
         last_child = self.get_last_child(target)
 
@@ -325,9 +322,8 @@ class LT_NodeManager(NodeManager):
             node.refresh_from_db()
 
         # Update the path for all the descendants of the node
-        result_class = self.tree_model
         old_path = node.path
-        queryset = result_class.objects.filter(path__descendants=old_path, path__depth__gt=len(old_path))
+        queryset = self.tree_manager.filter(path__descendants=old_path, path__depth__gt=len(old_path))
         queryset.update(
             path=Concat(
                 Value(new_path, output_field=PathField()),
@@ -339,7 +335,7 @@ class LT_NodeManager(NodeManager):
         node.save()
 
         subtree_moved.send(
-            sender=result_class,
+            sender=self.tree_model,
             old_path=old_path,
             new_path=new_path,
             using=queryset.db,
@@ -349,7 +345,7 @@ class LT_NodeManager(NodeManager):
 
     def get_root_nodes(self):
         """:returns: A queryset containing the root nodes in the tree."""
-        return self.tree_model.objects.filter(path__depth=1).order_by("path")
+        return self.tree_manager.filter(path__depth=1).order_by("path")
 
     def get_descendants_group_count(self, parent=None):
         """
@@ -367,7 +363,7 @@ class LT_NodeManager(NodeManager):
         """
         qs = self.get_children(parent) if parent else self.get_root_nodes()
         subquery = (
-            self.tree_model.objects.filter(path__descendants=OuterRef("path"))
+            self.tree_manager.filter(path__descendants=OuterRef("path"))
             .order_by()
             .annotate(count=Func(F("pk"), function="Count"))
             .values("count")
@@ -379,16 +375,14 @@ class LT_NodeManager(NodeManager):
     def dump_bulk(self, parent=None, keep_ids=True):
         """Dumps a tree branch to a python data structure."""
 
-        cls = self.tree_model
-
         # Because of fix_tree, this method assumes that the depth
         # and numchild properties in the nodes can be incorrect,
         # so no helper methods are used
-        qset = cls.objects.all()
+        qset = self.tree_manager.all()
         if parent:
             qset = qset.filter(path__descendants=parent.path)
         ret, lnk = [], {}
-        pk_field = cls._meta.pk.attname
+        pk_field = self.tree_model._meta.pk.attname
         for pyobj in serializers.serialize("python", qset.iterator()):
             # django's serializer stores the attributes in 'fields'
             fields = pyobj["fields"]
@@ -422,7 +416,7 @@ class LT_NodeManager(NodeManager):
         if insert_before_path and insert_after_path and insert_after_path > insert_before_path:
             raise ValueError("Invalid path constraints")
 
-        siblings = self.tree_model.objects.filter(path__descendants=prefix, path__depth=len(prefix) + 1)
+        siblings = self.tree_manager.filter(path__descendants=prefix, path__depth=len(prefix) + 1)
 
         try:
             path = generate_path(
@@ -456,12 +450,11 @@ class LT_NodeManager(NodeManager):
         character of the alphabet makes ``X`` sort before ``Xd...`` either because ``d`` is greater
         than it, or because ``X`` is the shorter label.
         """
-        result_class = self.tree_model
         node_depth = len(start_node.path)
         shifted_label = Text2LTree(Concat(Ltree2Text(Subpath(F("path"), node_depth - 1, 1)), Value(MOVE_RIGHT_CHAR)))
 
         if node_depth > 1:
-            result_class.objects.filter(
+            self.tree_manager.filter(
                 path__descendants=start_node.path[:-1], path__gte=start_node.path, path__depth=node_depth
             ).update(
                 path=Concat(
@@ -469,7 +462,7 @@ class LT_NodeManager(NodeManager):
                     shifted_label,
                 )
             )
-            queryset = result_class.objects.filter(
+            queryset = self.tree_manager.filter(
                 path__descendants=start_node.path[:-1], path__gte=start_node.path, path__depth__gt=node_depth
             )
             queryset.update(
@@ -481,30 +474,30 @@ class LT_NodeManager(NodeManager):
             )
         else:
             # Moving root nodes
-            result_class.objects.filter(path__gte=start_node.path, path__depth=1).update(path=shifted_label)
-            queryset = result_class.objects.filter(path__gte=start_node.path, path__depth__gt=1)
+            self.tree_manager.filter(path__gte=start_node.path, path__depth=1).update(path=shifted_label)
+            queryset = self.tree_manager.filter(path__gte=start_node.path, path__depth__gt=1)
             queryset.update(path=Concat(shifted_label, Subpath(F("path"), node_depth)))
 
         subtree_moved_right.send(
-            sender=result_class,
+            sender=self.tree_model,
             path=start_node.path,
             using=queryset.db,
         )
 
     def get_children(self, node):
         """:returns: A queryset of all the node's children"""
-        return self.tree_model.objects.filter(path__descendants=node.path, path__depth=len(node.path) + 1)
+        return self.tree_manager.filter(path__descendants=node.path, path__depth=len(node.path) + 1)
 
     def get_siblings(self, node):
         """
         :returns: A queryset of all the node's siblings, including the node
             itself.
         """
-        return self.tree_model.objects.filter(path__descendants=node.path[:-1], path__depth=len(node.path))
+        return self.tree_manager.filter(path__descendants=node.path[:-1], path__depth=len(node.path))
 
     def get_root(self, node):
         """:returns: the root node for the current node object."""
-        return self.tree_model.objects.get(path=node.path[0])
+        return self.tree_manager.get(path=node.path[0])
 
     def get_parent(self, node, update=False):
         """
@@ -513,14 +506,14 @@ class LT_NodeManager(NodeManager):
         if len(node.path) == 1:
             return
 
-        return self.tree_model.objects.get(path=node.path[:-1])
+        return self.tree_manager.get(path=node.path[:-1])
 
     def get_ancestors(self, node):
         """
         :returns: A queryset containing the node's ancestors,
             starting by the root node and descending to the parent.
         """
-        return self.tree_model.objects.filter(path__ancestors=node.path).exclude(pk=node.pk)
+        return self.tree_manager.filter(path__ancestors=node.path).exclude(pk=node.pk)
 
     def get_next_sibling(self, node):
         """
@@ -537,11 +530,10 @@ class LT_NodeManager(NodeManager):
             If max_depth is set then the tree is limited to the specified depth relative
             to the node.
         """
-        manager = self.tree_model.objects
         if include_self:
-            return manager.get_tree(node, max_depth=max_depth)
+            return self.tree_manager.get_tree(node, max_depth=max_depth)
 
-        return manager.get_tree(node, max_depth=max_depth).exclude(pk=node.pk)
+        return self.tree_manager.get_tree(node, max_depth=max_depth).exclude(pk=node.pk)
 
     def get_prev_sibling(self, node):
         """

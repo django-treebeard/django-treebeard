@@ -74,21 +74,21 @@ class MP_NodeQuerySet(models.query.QuerySet):
             else:
                 paths_to_remove.append(node.path)
 
-        model = self.model.objects.tree_model
+        manager = self.model.objects.tree_manager
 
         # Save the updated numchild of all parents
         for path, num_lost in parents.items():
-            model.objects.filter(path=path).update(numchild=Greatest(F("numchild") - num_lost, 0))
+            manager.filter(path=path).update(numchild=Greatest(F("numchild") - num_lost, 0))
 
         # Django will handle this as a SELECT and then a DELETE of
         # ids, and will deal with removing related objects
         query = Q(pk__in=pks_to_remove)
         for path in paths_to_remove:
             query |= Q(path__startswith=path)
-        count, deletion_map = super(MP_NodeQuerySet, model.objects.filter(query)).delete(*args, **kwargs)
+        count, deletion_map = super(MP_NodeQuerySet, manager.filter(query)).delete(*args, **kwargs)
         if count > 0:
             nodes_deleted.send(
-                sender=model, pks_to_remove=pks_to_remove, paths_to_remove=paths_to_remove, using=self.db
+                sender=manager.model, pks_to_remove=pks_to_remove, paths_to_remove=paths_to_remove, using=self.db
             )
         return count, deletion_map
 
@@ -113,10 +113,8 @@ class MP_NodeManager(NodeManager):
             If max_depth is set then the tree is limited to the specified depth, relative
             to the parent (or the root if no parent is specified).
         """
-        cls = self.tree_model
-
         if parent and parent.is_leaf():
-            return cls.objects.filter(pk=parent.pk)
+            return self.tree_manager.filter(pk=parent.pk)
 
         filters = {}
 
@@ -127,7 +125,7 @@ class MP_NodeManager(NodeManager):
         if max_depth is not None:
             filters["depth__lte"] = max_depth + (parent.depth if parent else 0)
 
-        return cls.objects.filter(**filters)
+        return self.tree_manager.filter(**filters)
 
     def fix_tree(self, fix_paths=False, parent=None):
         """
@@ -162,7 +160,7 @@ class MP_NodeManager(NodeManager):
         """
         cls = self.tree_model
 
-        qs = cls.objects.filter(path__startswith=parent.path) if parent else cls.objects.all()
+        qs = self.tree_manager.filter(path__startswith=parent.path) if parent else self.tree_manager.all()
 
         # fix the depth field; we need the exclude query to speed up postgres
         qs.exclude(depth=Length("path") / cls.steplen).update(depth=Length("path") / cls.steplen)
@@ -187,7 +185,7 @@ class MP_NodeManager(NodeManager):
                 while children_to_fix:
                     parent_path, depth = children_to_fix.pop(0)
 
-                    children = cls.objects.filter(path__startswith=parent_path, depth=depth).values(
+                    children = self.tree_manager.filter(path__startswith=parent_path, depth=depth).values(
                         "pk", "path", "depth", "numchild"
                     )
 
@@ -245,7 +243,7 @@ class MP_NodeManager(NodeManager):
                             children_to_fix.append((item["path"], depth + 1))
 
     def _rewrite_node_path(self, old_path, new_path):
-        queryset = self.tree_model.objects.filter(path__startswith=old_path)
+        queryset = self.tree_manager.filter(path__startswith=old_path)
         update_count = queryset.update(path=Concat(Value(new_path), Substr("path", len(old_path) + 1)))
         if update_count > 0:
             path_updated.send(sender=self.tree_model, old_path=old_path, new_path=new_path, using=queryset.db)
@@ -253,7 +251,7 @@ class MP_NodeManager(NodeManager):
     def _fix_numchild(self, qs):
         vendor = connections[router.db_for_write(self.tree_model)].vendor
         child_subquery = (
-            self.tree_model.objects.alias(path_length=Length("path"))
+            self.tree_manager.alias(path_length=Length("path"))
             .order_by()
             .filter(path__startswith=OuterRef("path"), path_length=Length(OuterRef("path")) + self.model.steplen)
             .annotate(count=Func(F("pk"), function="Count"))
@@ -273,7 +271,7 @@ class MP_NodeManager(NodeManager):
                 node.numchild = node.real_numchild
                 to_update.append(node)
 
-            self.tree_model.objects.bulk_update(to_update, ["numchild"])
+            self.tree_manager.bulk_update(to_update, ["numchild"])
 
     def find_problems(self, parent=None):
         """
@@ -304,9 +302,9 @@ class MP_NodeManager(NodeManager):
         cls = self.tree_model
 
         if parent is not None:
-            qs = cls.objects.filter(path__startswith=parent.path)
+            qs = self.tree_manager.filter(path__startswith=parent.path)
         else:
-            qs = cls.objects.all()
+            qs = self.tree_manager.all()
 
         evil_chars, bad_steplen, orphans = [], [], []
         wrong_depth, wrong_numchild = [], []
@@ -404,7 +402,7 @@ class MP_NodeManager(NodeManager):
         :raise PathOverflow: when no more child nodes can be added
         """
         # Lock the parent row
-        node = target.__class__.objects.select_for_update().get(pk=target.pk)
+        node = self.tree_manager.select_for_update().get(pk=target.pk)
         if self.model.node_order_by and not node.is_leaf():
             # there are child nodes and node_order_by has been set
             # delegate sorted insertion to add_sibling
@@ -431,7 +429,7 @@ class MP_NodeManager(NodeManager):
             newobj.path = self.get_last_child(node)._inc_path()
 
         # Increment numchild on the parent, and also update the object in memory in case the caller reuses it
-        self.tree_model.objects.filter(pk=node.pk).update(numchild=F("numchild") + 1)
+        self.tree_manager.filter(pk=node.pk).update(numchild=F("numchild") + 1)
         self._update_target_after_add_child(target, node)
 
         # saving the instance before returning it
@@ -583,7 +581,7 @@ class MP_NodeManager(NodeManager):
                 # moving as a target's first child
                 newpos = 1
                 pos = "first-sibling"
-                siblings = self.tree_model.objects.none()
+                siblings = self.tree_manager.none()
             else:
                 target = self.get_last_child(target)
                 pos = {
@@ -596,7 +594,7 @@ class MP_NodeManager(NodeManager):
 
     def get_root_nodes(self):
         """:returns: A queryset containing the root nodes in the tree."""
-        return self.tree_model.objects.filter(depth=1).order_by("path")
+        return self.tree_manager.filter(depth=1).order_by("path")
 
     def get_descendants_group_count(self, parent=None):
         """
@@ -612,11 +610,9 @@ class MP_NodeManager(NodeManager):
 
             A Queryset of node objects with an extra attribute: `descendants_count`.
         """
-        cls = self.tree_model
-
-        qs = self.get_children(parent) if parent else cls.objects.get_root_nodes()
+        qs = self.get_children(parent) if parent else self.tree_manager.get_root_nodes()
         subquery = (
-            cls.objects.filter(path__startswith=OuterRef("path"))
+            self.tree_manager.filter(path__startswith=OuterRef("path"))
             .order_by()
             .annotate(count=Func(F("pk"), function="Count"))
             .values("count")
@@ -734,7 +730,7 @@ class MP_NodeManager(NodeManager):
         # Because of fix_tree, this method assumes that the depth
         # and numchild properties in the nodes can be incorrect,
         # so no helper methods are used
-        qset = cls.objects.all().order_by("path")
+        qset = self.tree_manager.all().order_by("path")
         if parent:
             qset = qset.filter(path__startswith=parent.path)
         ret, lnk = [], {}
@@ -766,10 +762,10 @@ class MP_NodeManager(NodeManager):
         return ret
 
     def _increment_numchild(self, path):
-        self.tree_model.objects.filter(path=path).update(numchild=F("numchild") + 1)
+        self.tree_manager.filter(path=path).update(numchild=F("numchild") + 1)
 
     def _decrement_numchild(self, path):
-        self.tree_model.objects.filter(path=path).update(numchild=F("numchild") - 1)
+        self.tree_manager.filter(path=path).update(numchild=F("numchild") - 1)
 
     def _reorder_nodes_before_add_or_move(
         self, pos, newpos, newdepth, target, siblings, oldpath=None, movebranch=False
@@ -874,19 +870,18 @@ class MP_NodeManager(NodeManager):
             update_kwargs["depth"] = Length(new_path_value) / self.model.steplen
         update_kwargs["path"] = new_path_value
 
-        model = self.tree_model
-        queryset = model.objects.filter(path__startswith=oldpath)
+        queryset = self.tree_manager.filter(path__startswith=oldpath)
         update_count = queryset.update(**update_kwargs)
         if update_count > 0:
-            path_updated.send(sender=model, old_path=oldpath, new_path=newpath, using=queryset.db)
+            path_updated.send(sender=self.tree_model, old_path=oldpath, new_path=newpath, using=queryset.db)
 
     def get_children(self, node):
         """:returns: A queryset of all the node's children"""
         if node.is_leaf():
-            return self.tree_model.objects.none()
+            return self.tree_manager.none()
 
         # Using the path interval generates a more efficient database query than just specifying a path prefix
-        return self.tree_model.objects.filter(
+        return self.tree_manager.filter(
             depth=node.depth + 1, path__range=node._get_children_path_interval(node.path)
         ).order_by("path")
 
@@ -902,7 +897,7 @@ class MP_NodeManager(NodeManager):
         :returns: A queryset of all the node's siblings, including the node
             itself.
         """
-        qset = self.tree_model.objects.filter(depth=node.depth).order_by("path")
+        qset = self.tree_manager.filter(depth=node.depth).order_by("path")
         if node.depth > 1:
             # making sure the non-root nodes share a parent
             parentpath = node._get_basepath(node.path, node.depth - 1)
@@ -917,7 +912,7 @@ class MP_NodeManager(NodeManager):
             If max_depth is set then the tree is limited to the specified depth relative
             to the node.
         """
-        manager = self.tree_model.objects
+        manager = self.tree_manager
         if include_self:
             return manager.get_tree(node, max_depth=max_depth)
         if node.is_leaf():
@@ -929,7 +924,7 @@ class MP_NodeManager(NodeManager):
         if node.is_root():
             return node
 
-        return self.tree_model.objects.get(path=node.path[0 : node.steplen])
+        return self.tree_manager.get(path=node.path[0 : node.steplen])
 
     def get_parent(self, node, update=False):
         """
@@ -947,7 +942,7 @@ class MP_NodeManager(NodeManager):
         except AttributeError:
             pass
         parentpath = node._get_basepath(node.path, depth - 1)
-        node._cached_parent_obj = self.tree_model.objects.get(path=parentpath)
+        node._cached_parent_obj = self.tree_manager.get(path=parentpath)
         return node._cached_parent_obj
 
     def get_ancestors(self, node):
@@ -956,11 +951,11 @@ class MP_NodeManager(NodeManager):
             starting by the root node and descending to the parent.
         """
         if node.is_root():
-            return self.tree_model.objects.none()
+            return self.tree_manager.none()
 
         # This is necessary to ensure the index is used as opposed to a table scan
         paths = [node.path[0:pos] for pos in range(0, len(node.path), node.steplen)[1:]]
-        return self.tree_model.objects.filter(path__in=paths).order_by("depth")
+        return self.tree_manager.filter(path__in=paths).order_by("depth")
 
     def get_next_sibling(self, node):
         """

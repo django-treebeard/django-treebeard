@@ -204,6 +204,20 @@ class NodeManager(models.Manager):
 
         return base_class
 
+    @property
+    def tree_manager(self):
+        """
+        Returns the base queryset for the tree_model, using the same database
+        as the current manager.
+        """
+        if self.tree_model == self.model:
+            return self
+
+        if not hasattr(self, "_tree_manager"):
+            self._tree_manager = self.tree_model.objects.db_manager(using=self.db)
+
+        return self._tree_manager
+
     def get_tree(self, parent=None, max_depth: int | None = None):  # pragma: no cover
         """
         :returns:

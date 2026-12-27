@@ -301,19 +301,20 @@ class PythonTree:
 
 
 class TestTreeBase:
-    def got(self, model):
+    def got(self, model, manager=None):
+        manager = manager or model.objects
         if model in [models.NS_TestNode, models.NS_TestNode_Proxy]:
             # this slows down nested sets tests quite a bit, but it has the
             # advantage that we'll check the node edges are correct
             d = {}
-            for tree_id, lft, rgt in model.objects.values_list("tree_id", "lft", "rgt"):
+            for tree_id, lft, rgt in manager.values_list("tree_id", "lft", "rgt"):
                 d.setdefault(tree_id, []).extend([lft, rgt])
             for tree_id, got_edges in d.items():
                 assert len(got_edges) == max(got_edges)
                 good_edges = list(range(1, len(got_edges) + 1))
                 assert sorted(got_edges) == good_edges
 
-        return [(o.desc, o.get_depth(), model.objects.get_children_count(o)) for o in model.objects.get_tree()]
+        return [(o.desc, o.get_depth(), manager.get_children_count(o)) for o in manager.get_tree()]
 
     def _assert_get_annotated_list(self, model, expected, parent=None):
         results = model.objects.get_annotated_list(parent)
@@ -5450,3 +5451,75 @@ class TestLT_EmptyPath(TestTreeBase):
         saved = lt_model.objects.get(pk=node.pk)
         assert saved.desc == "2"
         assert saved.path == path
+
+
+@pytest.mark.django_db(databases=("default", "other"))
+@pytest.mark.skipif(
+    os.getenv("DATABASE_ENGINE") == "psql",
+    reason="TODO: set up multi-db support in postgres test infrastructure",
+)
+class TestMultiDb(TestTreeBase):
+    """
+    Tests for multi-database setups, to ensure that model managers
+    use the correct database for treebeard operations.
+    """
+
+    def test_get_root_nodes(self, model):
+        assert model.objects.exists()
+        other = model.objects.db_manager("other")
+        assert not other.exists()
+        assert not other.get_root_nodes()
+        other.add_root({"desc": "secondary root"})
+        assert other.get_root_nodes().exists()
+
+    def test_get_tree(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        model_without_data.objects.add_root({"desc": "default root"})  # Should not appear in other db
+        parent = other.add_root({"desc": "root"})
+        other.add_child(parent, {"desc": "child"})
+        assert [obj.desc for obj in other.get_tree()] == ["root", "child"]
+
+    def test_get_children(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        model_without_data.objects.add_root({"desc": "default root"})  # Should not appear in other db
+        parent = other.add_root({"desc": "root"})
+        other.add_child(parent, {"desc": "child"})
+        assert other.get_children(parent).get().desc == "child"
+
+    def test_get_descendants(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        model_without_data.objects.add_root({"desc": "default root"})  # Should not appear in other db
+        parent = other.add_root({"desc": "root"})
+        other.add_child(parent, {"desc": "child"})
+        descs = other.get_descendants(parent)
+        assert len(descs) == 1
+        assert descs[0].desc == "child"
+
+    def test_add_root(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        other.add_root({"desc": "secondary root"})
+        assert not model_without_data.objects.exists()
+        assert other.get_root_nodes().exists()
+
+    def test_add_child(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        parent = other.add_root({"desc": "root"})
+        other.add_child(parent, {"desc": "child"})
+        assert not model_without_data.objects.exists()
+        assert self.got(other.model, other) == [("root", 1, 1), ("child", 2, 0)]
+
+    def test_add_sibling(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        parent = other.add_root({"desc": "root"})
+        child = other.add_child(parent, {"desc": "child"})
+        other.add_sibling(child, "first-sibling", {"desc": "sibling"})
+        assert not model_without_data.objects.exists()
+        assert self.got(other.model, other) == [("root", 1, 2), ("sibling", 2, 0), ("child", 2, 0)]
+
+    def test_move(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        parent = other.add_root({"desc": "root"})
+        child = other.add_child(parent, {"desc": "child"})
+        sibling = other.add_sibling(child, "first-sibling", {"desc": "sibling"})
+        other.move(sibling, parent, "last-sibling")
+        assert self.got(other.model, other) == [("root", 1, 1), ("child", 2, 0), ("sibling", 1, 0)]
