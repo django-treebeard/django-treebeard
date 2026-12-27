@@ -92,6 +92,15 @@ class MP_NodeQuerySet(models.query.QuerySet):
             )
         return count, deletion_map
 
+    def bulk_create(self, objs, **kwargs):
+        objs = list(objs)
+        for obj in objs:
+            if not obj.path:
+                raise ValueError(
+                    "A node's path must not be empty. Use add_root(), add_child() or add_sibling()."
+                )
+        return super().bulk_create(objs, **kwargs)
+
     delete.alters_data = True
     delete.queryset_only = True
 
@@ -1068,6 +1077,18 @@ class MP_Node(Node):
     @cache
     def numconv_obj(cls):
         return NumConv(cls.alphabet)
+
+    def save(self, *args, **kwargs):
+        # A node with an empty path is an ancestor of every other node
+        # (every path starts with ""), so deleting it can delete the
+        # whole tree. Reject it like LT_Node does. Skip when the path
+        # is deferred or not being updated, as then it is unchanged.
+        update_fields = kwargs.get("update_fields")
+        if (update_fields is None or "path" in update_fields) and "path" in self.__dict__ and not self.path:
+            raise ValueError(
+                "A node's path must not be empty. Use add_root(), add_child() or add_sibling()."
+            )
+        return super().save(*args, **kwargs)
 
     def get_depth(self):
         """:returns: the depth (level) of the node"""
