@@ -444,11 +444,10 @@ class NodeManager(models.Manager):
 
         :param max_depth:
 
-            Optionally limit to specified depth
+            Optionally limit to specified depth, relative to *parent*
+            (or to the root if no parent is given), as in ``get_tree()``.
         """
-        qs = self.get_tree(parent)
-        if max_depth:
-            qs = qs.filter(depth__lte=max_depth)
+        qs = self.get_tree(parent, max_depth=max_depth)
         return self.get_annotated_list_qs(qs)
 
     @transaction.atomic
