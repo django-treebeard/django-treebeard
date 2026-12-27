@@ -316,8 +316,8 @@ class TestTreeBase:
 
         return [(o.desc, o.get_depth(), manager.get_children_count(o)) for o in manager.get_tree()]
 
-    def _assert_get_annotated_list(self, model, expected, parent=None):
-        results = model.objects.get_annotated_list(parent)
+    def _assert_get_annotated_list(self, model, expected, parent=None, max_depth=None):
+        results = model.objects.get_annotated_list(parent, max_depth=max_depth)
         got = [(obj[0].desc, obj[1]["open"], obj[1]["close"], obj[1]["level"]) for obj in results]
         assert expected == got
         assert all(isinstance(obj[0], model) for obj in results)
@@ -537,6 +537,36 @@ class TestClassMethods(TestNonEmptyTree):
         max_queries = 3 if issubclass(model, AL_Node) else 1
         with django_assert_max_num_queries(max_queries):
             self._assert_get_annotated_list(model, expected, node)
+
+    def test_get_annotated_list_max_depth(self, model):
+        self._assert_get_annotated_list(
+            model,
+            [("1", True, [], 0), ("2", False, [], 0), ("3", False, [], 0), ("4", False, [0], 0)],
+            max_depth=1,
+        )
+        # Relative to the parent: one level below "2", so "231" is excluded
+        # even though its absolute depth is 3.
+        node = model.objects.get(desc="2")
+        self._assert_get_annotated_list(
+            model,
+            [
+                ("2", True, [], 0),
+                ("21", True, [], 1),
+                ("22", False, [], 1),
+                ("23", False, [], 1),
+                ("24", False, [0, 1], 1),
+            ],
+            node,
+            max_depth=1,
+        )
+        # The same limit from a deeper parent still reaches its children.
+        node = model.objects.get(desc="23")
+        self._assert_get_annotated_list(
+            model,
+            [("23", True, [], 0), ("231", True, [0, 1], 1)],
+            node,
+            max_depth=1,
+        )
 
     def test_get_annotated_list_leaf(self, model, django_assert_max_num_queries):
         node = model.objects.get(desc="1")
