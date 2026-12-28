@@ -50,6 +50,12 @@ Let's create some nodes:
     and raw queries don't update the django objects of the db entries they
     modify. See: :doc:`caveats`.
 
+.. warning::
+
+    Nodes must be created with the ``add_root``, ``add_child`` or ``add_sibling``
+    helpers provided on the model manager. Creating objects manually will result in the 
+    tree fields being improperly set, resulting in corrupted data.
+
 We just created this tree:
 
 

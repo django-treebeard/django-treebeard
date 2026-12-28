@@ -69,7 +69,9 @@ class MP_NodeQuerySet(models.query.QuerySet):
             if parentpath := node._get_basepath(node.path, node.depth - 1):
                 parents[parentpath] += 1
 
-            if node.is_leaf():
+            # The path check below guards against the edge case of a node having been created manually outside of
+            # Treebeard's manager methods, with an empty path.
+            if node.is_leaf() or not node.path:
                 pks_to_remove.append(node.pk)  # More efficient than querying by path
             else:
                 paths_to_remove.append(node.path)
