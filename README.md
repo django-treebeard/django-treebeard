@@ -36,7 +36,7 @@ You can find the documentation at <https://django-treebeard.readthedocs.io/en/la
 django-treebeard officially supports:
 
 -   Django 5.2 and higher
--   Python 3.10 and higher
+-   Python 3.11 and higher
 -   PostgreSQL, MySQL, MSSQL, SQLite database back-ends.
 
 ## Supported versions
