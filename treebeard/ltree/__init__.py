@@ -120,6 +120,7 @@ class LT_NodeQuerySet(models.query.QuerySet):
         """
         # Construct the minimal list of nodes that need deleting along with their descendants
         paths_to_remove = set()
+        pks_to_remove = []
         for node in self.order_by("path").only("path").prefetch_related(None).select_related(None).iterator():
             found = False
             for depth in range(1, len(node.path)):
@@ -129,17 +130,24 @@ class LT_NodeQuerySet(models.query.QuerySet):
                     found = True
                     break
             if not found:
-                paths_to_remove.add(str(node.path))
+                if node.path:
+                    paths_to_remove.add(str(node.path))
+                else:
+                    # Guard against the edge case of a node having been created manually outside of
+                    # Treebeard's manager methods, with an empty path. We don't want to clobber the whole tree
+                    # by finding all descendants of the empty path prefix
+                    pks_to_remove.append(node.pk)
 
-        model = self.model.objects.tree_model
         manager = self.model.objects.tree_manager
 
-        if not paths_to_remove:
+        if not (paths_to_remove or pks_to_remove):
             return super(LT_NodeQuerySet, manager.none()).delete(*args, **kwargs)
 
-        query = functools.reduce(operator.or_, [Q(path__descendants=path) for path in paths_to_remove])
+        query = functools.reduce(
+            operator.or_, [Q(path__descendants=path) for path in paths_to_remove] + [Q(pk=pk) for pk in pks_to_remove]
+        )
         result = super(LT_NodeQuerySet, manager.filter(query)).delete(*args, **kwargs)
-        nodes_deleted.send(sender=model, paths_to_remove=paths_to_remove, using=self.db)
+        nodes_deleted.send(sender=self.model.objects.tree_model, paths_to_remove=paths_to_remove, using=self.db)
         return result
 
     delete.alters_data = True

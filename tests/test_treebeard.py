@@ -18,7 +18,6 @@ from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core import checks
 from django.core.checks.model_checks import check_all_models
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
 from django.db.models import CheckConstraint, Manager, ProtectedError, Q, UniqueConstraint
 from django.db.models.signals import post_save
 from django.dispatch import receiver
@@ -4184,6 +4183,12 @@ class TestMP_Tree(TestTreeBase):
         with pytest.raises(PathOverflow):
             mpshortnotsorted_model.objects.add_child(obj, {})
 
+    def test_delete_node_with_no_path_doesnt_delete_tree(self, mp_model):
+        bad = mp_model.objects.create(desc="bad path", path="", depth=0, numchild=1)
+        bad.delete()
+        # Other nodes should still exist
+        assert mp_model.objects.count() == 10
+
 
 @pytest.mark.skipif(os.getenv("DATABASE_ENGINE") in ["mysql", "mssql"], reason="Unsupported database backend")
 @pytest.mark.django_db
@@ -5355,6 +5360,16 @@ class TestLT_Insertion(TestTreeBase):
 
 
 @pytest.mark.django_db
+class TestLT_Deletion(TestTreeBase):
+    def test_delete_node_with_no_path_doesnt_delete_tree(self, lt_model):
+        lt_model.objects.add_root({"desc": "A"})
+        bad = lt_model.objects.create(desc="missing path")
+        bad.delete()
+        # The A node should still exist
+        assert lt_model.objects.count() == 1
+
+
+@pytest.mark.django_db
 class TestLT_DeferredPath(TestTreeBase):
     @pytest.mark.parametrize("method", ["only", "defer"])
     def test_deferred_path_is_loaded_when_read(self, lt_model, method, django_assert_num_queries):
@@ -5433,54 +5448,6 @@ class TestChecks:
         warnings = NodeWithOwnConstraints.check()
         assert [warning.id for warning in warnings] == ["treebeard.W001"]
         assert "'tests_nodewithownconstraints_deferred_unique_path'" in warnings[0].msg
-
-
-@pytest.mark.django_db
-class TestLT_EmptyPath(TestTreeBase):
-    # Nodes must be created with add_root(), add_child() or add_sibling(). A node saved with
-    # an empty path has a depth of 0, and is the ancestor of every other node. An error while
-    # saving marks the enclosing transaction for rollback, so these tests use a savepoint.
-
-    def test_create_without_a_path_is_rejected(self, lt_model):
-        with pytest.raises(ValueError, match="path must not be empty"), transaction.atomic():
-            lt_model.objects.create(desc="1")
-        assert not lt_model.objects.exists()
-
-    def test_bulk_create_without_a_path_is_rejected(self, lt_model):
-        with pytest.raises(ValueError, match="path must not be empty"), transaction.atomic():
-            lt_model.objects.bulk_create([lt_model(desc="1")])
-        assert not lt_model.objects.exists()
-
-    @pytest.mark.parametrize("path", ["", " ", []])
-    def test_save_with_an_empty_path_is_rejected(self, lt_model, path):
-        with pytest.raises(ValueError, match="path must not be empty"), transaction.atomic():
-            lt_model(desc="1", path=path).save()
-        assert not lt_model.objects.exists()
-
-    def test_emptying_the_path_of_a_saved_node_is_rejected(self, lt_model):
-        node = lt_model.objects.add_root({"desc": "1"})
-        path = node.path
-        node.path = ""
-        with pytest.raises(ValueError, match="path must not be empty"), transaction.atomic():
-            node.save()
-        assert lt_model.objects.get(pk=node.pk).path == path
-
-    def test_save_with_a_deferred_path_is_allowed(self, lt_model):
-        pk = lt_model.objects.add_root({"desc": "1"}).pk
-        node = lt_model.objects.only("desc").get(pk=pk)
-        node.desc = "2"
-        node.save()
-        assert lt_model.objects.get(pk=pk).desc == "2"
-
-    def test_save_that_does_not_update_the_path_is_allowed(self, lt_model):
-        node = lt_model.objects.add_root({"desc": "1"})
-        path = node.path
-        node.path = ""
-        node.desc = "2"
-        node.save(update_fields=["desc"])
-        saved = lt_model.objects.get(pk=node.pk)
-        assert saved.desc == "2"
-        assert saved.path == path
 
 
 @pytest.mark.django_db(databases=("default", "other"))

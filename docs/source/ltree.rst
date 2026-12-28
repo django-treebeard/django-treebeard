@@ -67,14 +67,6 @@ To use the ``ltree`` module, you need to create the extension in your database:
 
      The ``treebeard.W001`` system check reports a model that is missing the constraint.
 
-     Nodes must be created with :meth:`~treebeard.models.NodeManager.add_root`,
-     :meth:`~treebeard.models.NodeManager.add_child` or
-     :meth:`~treebeard.models.NodeManager.add_sibling`. Creating one with ``objects.create()``,
-     ``save()`` or ``bulk_create()`` leaves its path empty, which raises a ``ValueError``. This
-     isn't enforced by the database, so ``bulk_update()``, ``QuerySet.update()`` and fixtures
-     must not set an empty path: a node with an empty path is an ancestor of every other node,
-     and deleting it deletes the whole tree.
-
 
   Example:
 
