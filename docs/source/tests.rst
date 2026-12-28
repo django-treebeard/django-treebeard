@@ -42,7 +42,7 @@ tox
 ``django-treebeard`` uses `tox`_ to run the test suite in all the supported
 environments - permutations of:
 
-  - Python 3.10 - 3.13
+  - Python 3.11 - 3.15
   - Django 5.2 and above
   - Sqlite, MySQL, PostgreSQL and MSSQL
 
