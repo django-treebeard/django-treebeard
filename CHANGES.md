@@ -1,3 +1,23 @@
+Release 7.1.0 (Jan 2, 2027)
+---------------------------
+
+Treebeard 7.1.0 is a bugfix release.
+
+- Fixed `get_annotated_list()` for `AL_Node` and `LT_Node` trees. **Note**: the `max_depth` argument
+  to this function now refers to depth *relative* to the parent (or root), for consistency with other methods. Previously it assumed an absolute depth, and worked only for `MP_Node` trees.
+- Fixed error when deleting `MP_Node` and `LT_Node` querysets if they had `select_related()` set.
+- Fixed `get_descendant_count()` returning a float for `NS_Node` objects in some cases.
+- Fixed error with `get_prev_sibling()` and `get_next_sibling()` for sorted `AL_Node` objects.
+- Fixed error when running `dump_bulk()` on `MP_Node` objects with a stale `depth` value in the database.
+- Added guards to prevent deletion of `MP_Node` and `LT_Node` nodes with invalid path data deleting the entire tree.
+- On multi-database setups, attempt to use the same database as was configured on the manager for all queries related to a single Treebeard operation.
+- Fixed `LT_Node` insertions erroneously reordering untouched siblings.
+- Fixed insertion of sorted `LT_Node` siblings.
+- Fixed a `KeyError` when reading `LT_Node` objects with a deferred `path` field.
+- Added Georgian (ka) translation.
+- Declared support for Python 3.15.
+
+
 Release 7.0.3 (Oct 21, 2026)
 ----------------------------
 
